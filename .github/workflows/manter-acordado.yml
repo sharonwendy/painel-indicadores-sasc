@@ -1,0 +1,36 @@
+name: Manter painel acordado
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+jobs:
+  acordar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar navegador
+        run: pip install playwright && playwright install --with-deps chromium
+      - name: Abrir o painel
+        run: |
+          python - <<'EOF'
+          from playwright.sync_api import sync_playwright
+          URL = "https://painel-indicadores-sasc.streamlit.app/"
+          with sync_playwright() as p:
+              b = p.chromium.launch()
+              pg = b.new_page()
+              pg.goto(URL, timeout=120000)
+              pg.wait_for_timeout(10000)
+              botao = pg.get_by_role("button", name="Yes, get this app back up!")
+              if botao.count():
+                  botao.click()
+                  print("O painel estava dormindo e foi acordado.")
+                  pg.wait_for_timeout(60000)
+              else:
+                  print("O painel já estava acordado.")
+              b.close()
+          EOF

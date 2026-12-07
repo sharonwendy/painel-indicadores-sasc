@@ -50,7 +50,7 @@ CORES = ["#034EA2", "#EF4123", "#007932", "#FDB913", "#231F20", "#5B8BD0"]
 INDICADORES = {
     "1 · Benefício de Prestação Continuada (BPC)": dict(
         tema="Assistência social", arquivo="01_bpc.csv", neutro=True, destaque="Total",
-        unidade="pessoas", fmt=",.0f",
+        unidade="pessoas", fmt=",.0f", empilhado=["Pessoas com deficiência", "Idosos"],
         descricao="Pessoas beneficiárias do BPC no Piauí, por tipo de benefício.",
         fonte="MDS – VIS Data 3 (Benefício de Prestação Continuada, por município pagador).",
         nota="2026: posição de outubro.",
@@ -288,6 +288,41 @@ def grafico(df, cfg, series, altura=460, rotulos=True, titulo=None):
         fig.update_layout(margin=dict(t=125), legend=dict(y=1.09))
     fig.update_xaxes(type="category", showgrid=False, tickangle=-45 if len(df) > 12 else 0)
     fig.update_yaxes(showgrid=True, gridcolor="#EEEEEE", tickformat=",", zeroline=True, zerolinecolor="#CCCCCC")
+    return fig
+
+
+def grafico_empilhado(df, cfg, partes, altura=480):
+    """Barras empilhadas com o valor de cada parte e o total no topo."""
+    cores = ["#034EA2", "#B8BDC7"]
+    texto = ["#FFFFFF", "#1F2937"]
+    total = df[partes].sum(axis=1)
+    fig = go.Figure()
+    for i, parte in enumerate(partes):
+        fig.add_trace(go.Bar(
+            x=df["periodo"], y=df[parte], name=parte, marker_color=cores[i % 2],
+            text=[br(v, cfg["fmt"]) for v in df[parte]], textposition="inside", insidetextanchor="middle",
+            textfont=dict(color=texto[i % 2], size=13),
+            hovertemplate="%{x}<br>" + parte + ": %{text}<extra></extra>",
+        ))
+    fig.add_trace(go.Scatter(
+        x=df["periodo"], y=total, mode="text", text=[f"<b>{br(v, cfg['fmt'])}</b>" for v in total],
+        textposition="top center", textfont=dict(size=13, color="#1F2937"), showlegend=False, hoverinfo="skip",
+    ))
+    pc, ult = df[partes[0]], len(df) - 1
+    cresc = (total.iloc[ult] / total.iloc[0] - 1) * 100
+    cresc_p = (pc.iloc[ult] / pc.iloc[0] - 1) * 100
+    titulo = (f"<b>BPC cresceu {br(cresc, ',.0f')}% de {df['periodo'].iloc[0]} a {df['periodo'].iloc[ult]}</b>"
+              f"<br><span style='font-size:12px;color:#6B7280;font-weight:normal'>"
+              f"{partes[0]}: +{br(cresc_p, ',.0f')}% no período · {cfg['unidade']}</span>")
+    fig.update_layout(
+        barmode="stack", height=altura, separators=",.", bargap=0.3,
+        margin=dict(l=10, r=10, t=110, b=50),
+        title=dict(text=titulo, x=0.01, xanchor="left", y=0.97, yanchor="top", font=dict(size=16, color="#1F2937")),
+        legend=dict(orientation="h", y=1.02, yanchor="bottom", x=0.01, font=dict(size=13), traceorder="normal"),
+        plot_bgcolor="white", paper_bgcolor="white", font=dict(color="#374151", family="Montserrat, sans-serif"),
+    )
+    fig.update_xaxes(type="category", showgrid=False, tickfont=dict(size=13))
+    fig.update_yaxes(showgrid=False, showticklabels=False, range=[0, total.max() * 1.12])
     return fig
 
 
@@ -751,6 +786,25 @@ def pagina_metas():
                        file_name="17_metas_resultados.csv", mime="text/csv")
 
 
+def mostrar_linhas(escolha, cfg, df):
+    series = series_do(cfg, df)
+    if len(series) > 1:
+        series = st.multiselect("Séries exibidas", series, default=cfg.get("padrao", series))
+    if not series:
+        st.info("Selecione ao menos uma série.")
+        st.stop()
+    rotulos = st.toggle("Mostrar valores nos pontos", value=True)
+    titulo_principal = series[0] if len(series) == 1 else escolha.split(" · ")[1]
+    fig_principal = grafico(df, cfg, series, rotulos=rotulos, titulo=titulo_principal)
+    meta_linha = metas_do_indicador(escolha)
+    if meta_linha is not None and _txt(meta_linha["serie"]) in series:
+        adicionar_metas(fig_principal, df, series, meta_linha)
+    st.plotly_chart(fig_principal, width="stretch", theme=None)
+    if meta_linha is not None:
+        bloco_metas_indicador(meta_linha)
+    return rotulos
+
+
 # --------------------------------------------------------------------------------------
 # Layout
 # --------------------------------------------------------------------------------------
@@ -796,22 +850,11 @@ else:
     st.title(escolha.split(" · ")[1])
     st.caption(f"{cfg['tema']} · {cfg['descricao']}")
 
-    series = series_do(cfg, df)
-    if len(series) > 1:
-        series = st.multiselect("Séries exibidas", series, default=cfg.get("padrao", series))
-    if not series:
-        st.info("Selecione ao menos uma série.")
-        st.stop()
-
-    rotulos = st.toggle("Mostrar valores nos pontos", value=True)
-    titulo_principal = series[0] if len(series) == 1 else escolha.split(" · ")[1]
-    fig_principal = grafico(df, cfg, series, rotulos=rotulos, titulo=titulo_principal)
-    meta_linha = metas_do_indicador(escolha)
-    if meta_linha is not None and _txt(meta_linha["serie"]) in series:
-        adicionar_metas(fig_principal, df, series, meta_linha)
-    st.plotly_chart(fig_principal, width="stretch", theme=None)
-    if meta_linha is not None:
-        bloco_metas_indicador(meta_linha)
+    if cfg.get("empilhado"):
+        st.plotly_chart(grafico_empilhado(df, cfg, cfg["empilhado"]), width="stretch", theme=None)
+        rotulos = True
+    else:
+        rotulos = mostrar_linhas(escolha, cfg, df)
 
     if cfg.get("extra") and cfg["extra"] in df.columns:
         fig_extra = grafico(df, {**cfg, "unidade": cfg.get("unidade_extra", ""), "fmt": ",.1f" if "%" in cfg["extra"] else ",.0f",
